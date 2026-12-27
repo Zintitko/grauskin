@@ -1,0 +1,89 @@
+workflows:
+  ios-release:
+    name: iOS Release (TestFlight / App Store)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      groups:
+        - app_store_credentials
+      vars:
+        BUNDLE_ID: "project.grau2"
+        APP_STORE_APP_ID: "6852786946"
+        XCODE_WORKSPACE: "Runner.xcworkspace"
+        XCODE_SCHEME: "Runner"
+        ADMOB_USE_TEST_IDS: "false"
+        ADMOB_IOS_APP_OPEN_ID: "ca-app-pub-6687779687898901/2299486852"
+        ADMOB_IOS_BANNER_ID: "ca-app-pub-6687779687898901/7340060541"
+        ADMOB_IOS_INTERSTITIAL_ID: "ca-app-pub-6687779687898901/5392554058"
+        ADMOB_IOS_NATIVE_ID: "ca-app-pub-6687779687898901/8597301897"
+        ADMOB_IOS_REWARDED_ID: "ca-app-pub-6687779687898901/8457701092"
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Set up keychain and fetch signing files
+        script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --create
+          keychain add-certificates
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Run static analysis and tests
+        script: |
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Install CocoaPods dependencies
+        script: |
+          find . -name "Podfile" -execdir pod install \;
+      - name: Set up code signing settings on Xcode project
+        script: |
+          xcode-project use-profiles
+      - name: Build iOS IPA
+        script: |
+          BUILD_NUMBER=$(($(app-store-connect get-latest-testflight-build-number "$APP_STORE_APP_ID" 2>/dev/null || echo 0) + 1))
+          flutter build ipa --release \
+            --build-name=1.0.2 \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define=ADMOB_USE_TEST_IDS="${ADMOB_USE_TEST_IDS:-false}" \
+            --dart-define=ADMOB_IOS_BANNER_ID="${ADMOB_IOS_BANNER_ID:-}" \
+            --dart-define=ADMOB_IOS_INTERSTITIAL_ID="${ADMOB_IOS_INTERSTITIAL_ID:-}" \
+            --dart-define=ADMOB_IOS_REWARDED_ID="${ADMOB_IOS_REWARDED_ID:-}" \
+            --dart-define=ADMOB_IOS_APP_OPEN_ID="${ADMOB_IOS_APP_OPEN_ID:-}" \
+            --dart-define=ADMOB_IOS_NATIVE_ID="${ADMOB_IOS_NATIVE_ID:-}" \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - flutter_drive.log
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        submit_to_testflight: true
+        submit_to_app_store: false
+
+  ios-unsigned-check:
+    name: iOS Build Verification (No Signing Required)
+    max_build_duration: 45
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Analyze & Test
+        script: |
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Build unsigned iOS app
+        script: |
+          flutter build ios --release --no-codesign
+    artifacts:
+      - build/ios/iphoneos/Runner.app
